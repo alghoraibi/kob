@@ -56,6 +56,11 @@ details summary{cursor:pointer;font-weight:700}
 .tmr{font-size:30px;font-weight:800;text-align:center;padding:8px;border-radius:12px;background:var(--card2);border:1px solid var(--line);margin:8px 0;font-variant-numeric:tabular-nums}
 .tmr.urg{color:var(--red);border-color:var(--red);animation:pulse 1s infinite}@keyframes pulse{50%{transform:scale(1.04)}}
 .yn{display:flex;gap:8px}.yn .btn{flex:1}.btn.green{background:var(--green)}
+.chat{max-height:220px;overflow-y:auto;margin:8px 0;padding:6px;background:#0d0f14;border-radius:10px}
+.msg{padding:7px 10px;margin:4px 0;border-radius:10px;background:var(--card2);font-size:15px;max-width:85%}
+.msg.mine{background:#3a1418;margin-inline-start:auto}.msg b{color:var(--red);font-size:13px;display:block}
+.qk{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}.qk .tag{cursor:pointer;font-size:13px;padding:6px 10px;color:var(--tx)}
+.chatin{display:flex;gap:6px;align-items:center}.chatin input{margin:0;padding:10px}.chatin .btn{margin:0}
 </style>
 </head>
 <body>
@@ -159,7 +164,7 @@ function connectHost(){
 }
 
 /* ============ GAME LOGIC (HOST) ============ */
-function newGame(){G={mode:'auto',phase:'lobby',round:0,nid:1,bid:1,players:[{id:'h',name:NAME,token:TOKEN,bot:false,on:true}],set:{auto:true,mafia:1,doctor:1,sheikh:1,reveal:false,docSelf:true,t:{night:45,day:120,vote:45,def:30}},ready:{},night:null,votes:{},voteRes:null,news:[],log:[],sheikhLog:[],winner:null}}
+function newGame(){G={mode:'auto',phase:'lobby',round:0,nid:1,bid:1,players:[{id:'h',name:NAME,token:TOKEN,bot:false,on:true}],set:{auto:true,mafia:1,doctor:1,sheikh:1,reveal:false,docSelf:true,t:{night:30,day:120,vote:45,def:30}},ready:{},night:null,votes:{},voteRes:null,news:[],log:[],sheikhLog:[],winner:null}}
 const pl=id=>G.players.find(p=>p.id===id);
 const gamers=()=>G.players.filter(p=>!(G.mode==='mod'&&p.id==='h'));
 const alive=()=>gamers().filter(p=>p.alive);
@@ -180,12 +185,13 @@ const H={
   const roles=shuffle([...Array(c.mafia).fill('mafia'),...Array(c.doctor).fill('doctor'),...Array(c.sheikh).fill('sheikh'),...Array(c.citizen).fill('citizen')]);
   G.players.forEach(p=>{delete p.role;delete p.alive});
   const looks=shuffle([0,1,2,3,4]);let ci=0;gamers().forEach((p,i)=>{p.role=roles[i];p.alive=true;p.look=p.role==='citizen'?looks[(ci++)%5]:0});
-  setTimer(0);Object.assign(G,{phase:'roles',ready:{},round:0,news:[],log:[],sheikhLog:[],winner:null,votes:{},voteRes:null,night:null});sync();
+  setTimer(0);Object.assign(G,{mchat:[],phase:'roles',ready:{},round:0,news:[],log:[],sheikhLog:[],winner:null,votes:{},voteRes:null,night:null});sync();
  },
  night(){startNight()},
  step(s){if(G.phase!=='night'||G.mode!=='mod')return;G.night.step=s;sync()},
  dawn(){resolveNight()},
  vote(){startVote()},
+ skipStep(){if(G.phase!=='night')return;if(G.mode==='auto'){if(G.night.step==='sleep')nightStep('mafia');else advanceNight()}},
  endVote(){finishVote()},
  confirm(){startConfirm()},
  endConfirm(){finishConfirm()},
@@ -193,7 +199,7 @@ const H={
  out(id){if(!['day','vote','defense','confirm'].includes(G.phase))return;const p=pl(id);if(!p||!p.alive)return;p.alive=false;G.voteRes={out:id,tally:{},skip:0,manual:true};addNews('🗳 نتيجة التصويت',`👋 طلع <b>${esc(p.name)}</b>${revealTxt(p)}`,'out',id);toResult();checkWin();sync()},
  again(){setTimer(0);G.phase='lobby';G.players=G.players.filter(p=>p.bot||p.id==='h'||p.on);G.players.forEach(p=>{delete p.role;delete p.alive});G.news=[];G.log=[];G.winner=null;sync()},
 };
-const TP={night:[0,30,45,60,90,120],day:[0,60,90,120,180,300],vote:[0,30,45,60,90],def:[0,15,20,30,45,60]};
+const TP={night:[0,15,20,30,45,60,90],day:[0,60,90,120,180,300],vote:[0,30,45,60,90],def:[0,15,20,30,45,60]};
 let TM=null,TTOK=0;
 function setTimer(sec,fn){clearTimeout(TM);TTOK++;G.deadline=sec?Date.now()+sec*1000:null;if(sec&&fn){const tk=TTOK;TM=setTimeout(()=>{if(tk===TTOK&&G)fn()},sec*1000)}}
 const req=()=>alive().filter(x=>x.bot||x.id==='h'||x.on);
@@ -202,14 +208,30 @@ function later(ph,fn,ms){setTimeout(()=>{if(G&&G.phase===ph)fn()},ms)}
 function startNight(){
  if(!['roles','day','result'].includes(G.phase))return;
  G.round++;G.phase='night';G.votes={};G.voteRes=null;G.accused=null;
- G.night={step:G.mode==='auto'?'all':'sleep',mv:{},save:null,ask:null,askRes:null,done:{},decoy:{},resolving:false};
- setTimer(G.mode==='auto'?G.set.t.night:0,resolveNight);sync();
+ G.night={step:'sleep',mv:{},save:null,ask:null,askRes:null,done:{}};
+ setTimer(0);
+ if(G.mode==='auto'){sync();later('night',()=>nightStep('mafia'),2500);return}
+ sync();
 }
+const NIGHT_ORDER=['mafia','doctor','sheikh'];
+function nightStep(st){
+ if(!G||G.phase!=='night')return;G.night.step=st;
+ const living=alive().filter(p=>p.role===st);
+ if(!living.length){setTimer(0);const tk=TTOK;setTimeout(()=>{if(G&&G.phase==='night'&&G.night.step===st&&TTOK===tk)advanceNight()},5000+Math.random()*4000)}
+ else setTimer(G.set.t.night,advanceNight);
+ sync();
+}
+function advanceNight(){
+ if(!G||G.phase!=='night'||G.mode!=='auto')return;const i=NIGHT_ORDER.indexOf(G.night.step);
+ if(i>=0&&i<NIGHT_ORDER.length-1)nightStep(NIGHT_ORDER[i+1]);else resolveNight();
+}
+function stepLater(st,ms){if(G.mode!=='auto')return;const tk=TTOK;setTimeout(()=>{if(G&&G.phase==='night'&&G.night.step===st&&TTOK===tk)advanceNight()},ms)}
 function startVote(){if(G.phase!=='day')return;G.phase='vote';G.votes={};setTimer(G.set.t.vote,finishVote);sync()}
 function startConfirm(){if(G.phase!=='defense')return;G.phase='confirm';G.cv={};setTimer(G.set.t.vote,finishConfirm);sync()}
 function toResult(){G.phase='result';G.resDone={};setTimer(0)}
 function handle(pid,m){
  const p=pl(pid);if(!p||!G||!m)return;
+ if(m.t==='mchat'){if(p.role!=='mafia'||!p.alive||!['night','day','vote','defense','confirm','result'].includes(G.phase))return;const text=String(m.text||'').trim().slice(0,140);if(!text)return;G.mchat.push({id:pid,name:p.name,text});if(G.mchat.length>60)G.mchat.shift();sync();return}
  if(m.t==='ready'&&G.phase==='roles'){
   if(p.role===undefined)return;G.ready[pid]=true;
   if(G.mode==='auto'&&gamers().filter(x=>x.bot||x.id==='h'||x.on).every(x=>G.ready[x.id]))later('roles',startNight,900);
@@ -235,13 +257,13 @@ function handle(pid,m){
 }
 function nightAct(p,t){
  const n=G.night,tp=pl(t);if(!tp||!tp.alive||tp.role===undefined)return;
- const auto=G.mode==='auto';
- if(p.role==='mafia'){if(!auto&&n.step!=='mafia')return;if(tp.role==='mafia')return;n.mv[p.id]=t;n.done[p.id]=true}
- else if(p.role==='doctor'){if(!auto&&n.step!=='doctor')return;if(t===p.id&&!G.set.docSelf)return;n.save=t;n.done[p.id]=true}
- else if(p.role==='sheikh'){if(!auto&&n.step!=='sheikh')return;if(n.ask||t===p.id)return;n.ask=t;n.askRes=tp.role==='mafia';G.sheikhLog.push({r:G.round,name:tp.name,res:n.askRes});n.done[p.id]=true}
- else{if(!auto||t===p.id)return;n.decoy[p.id]=t;n.done[p.id]=true}
- if(auto&&!n.resolving&&req().every(x=>n.done[x.id])){n.resolving=true;setTimeout(resolveNight,1800)}
- sync();
+ if(n.step!==p.role)return;
+ if(p.role==='mafia'){if(tp.role==='mafia')return;n.mv[p.id]=t;
+  const ms=req().filter(x=>x.role==='mafia');if(ms.every(x=>n.mv[x.id]===t))stepLater('mafia',2000);}
+ else if(p.role==='doctor'){if(t===p.id&&!G.set.docSelf)return;n.save=t;stepLater('doctor',1800)}
+ else if(p.role==='sheikh'){if(n.ask||t===p.id)return;n.ask=t;n.askRes=tp.role==='mafia';G.sheikhLog.push({r:G.round,name:tp.name,res:n.askRes});stepLater('sheikh',4500)}
+ else return;
+ n.done[p.id]=true;sync();
 }
 function mafiaTarget(){
  const tally={};for(const[k,t]of Object.entries(G.night.mv)){const m=pl(k),tp=pl(t);if(m&&m.alive&&tp&&tp.alive)tally[t]=(tally[t]||0)+1}
@@ -286,10 +308,9 @@ function botStep(){
   if(G.phase==='roles'&&!G.ready[b.id])return handle(b.id,{t:'ready'});
   if(G.phase==='night'&&b.alive){
    const n=G.night,auto=G.mode==='auto',others=al.filter(p=>p.id!==b.id);
-   if(b.role==='mafia'&&!n.mv[b.id]&&(auto||n.step==='mafia')){const ts=al.filter(p=>p.role!=='mafia');if(!ts.length)continue;const pv=Object.values(n.mv).find(t=>ts.some(p=>p.id===t));return handle(b.id,{t:'night',target:pv||rnd(ts).id})}
-   if(b.role==='doctor'&&n.save===null&&(auto||n.step==='doctor')){const ts=G.set.docSelf?al:others;return handle(b.id,{t:'night',target:rnd(ts).id})}
-   if(b.role==='sheikh'&&!n.ask&&(auto||n.step==='sheikh')&&others.length){const asked=G.sheikhLog.map(x=>x.name);const ts=others.filter(p=>!asked.includes(p.name));return handle(b.id,{t:'night',target:rnd(ts.length?ts:others).id})}
-   if(b.role==='citizen'&&auto&&!n.done[b.id]&&others.length)return handle(b.id,{t:'night',target:rnd(others).id});
+   if(b.role==='mafia'&&!n.mv[b.id]&&n.step==='mafia'){const ts=al.filter(p=>p.role!=='mafia');if(!ts.length)continue;const pv=Object.values(n.mv).find(t=>ts.some(p=>p.id===t));const tg=pv||rnd(ts).id;if(Math.random()<.5)handle(b.id,{t:'mchat',text:rnd(['أنا مع ','خلونا على ','نروح على '])+pl(tg).name});return handle(b.id,{t:'night',target:tg})}
+   if(b.role==='doctor'&&n.save===null&&n.step==='doctor'){const ts=G.set.docSelf?al:others;return handle(b.id,{t:'night',target:rnd(ts).id})}
+   if(b.role==='sheikh'&&!n.ask&&n.step==='sheikh'&&others.length){const asked=G.sheikhLog.map(x=>x.name);const ts=others.filter(p=>!asked.includes(p.name));return handle(b.id,{t:'night',target:rnd(ts.length?ts:others).id})}
   }
   if(G.phase==='day'&&G.mode==='auto'&&b.alive&&!G.dayDone[b.id]&&Math.random()<.5)return handle(b.id,{t:'done'});
   if(G.phase==='result'&&G.mode==='auto'&&b.alive&&!G.resDone[b.id])return handle(b.id,{t:'done'});
@@ -313,11 +334,13 @@ function viewFor(pid){
  const v={pid,isHost:pid==='h',isMod,mode:G.mode,phase:G.phase,round:G.round,players,set:G.set,counts:counts(),news:G.news,log:G.log,winner:G.winner,modName:G.mode==='mod'?pl('h').name:null,room:ROOM,offline};
  if(me&&!isMod)v.me=lobby?{id:me.id,name:me.name}:{id:me.id,name:me.name,role:me.role,look:me.look,alive:!!me.alive};
  if(G.phase==='roles')v.ready=G.ready;
- if(G.phase==='night'){const n=G.night,al=alive();v.step=n.step;v.aliveN=al.length;v.doneN=al.filter(p=>n.done[p.id]).length;
+ if(G.phase==='night'){const n=G.night;v.step=n.step;
   if(isMod)Object.assign(v,{mv:n.mv,save:n.save,ask:n.ask,askRes:n.askRes});
-  else if(myRole==='mafia')v.mv=n.mv;else if(myRole==='doctor')v.save=n.save;else if(myRole==='sheikh'){v.ask=n.ask;v.askRes=n.askRes}else if(myRole==='citizen')v.decoy=n.decoy[pid]||null}
+  else if(myRole==='mafia')v.mv=n.mv;else if(myRole==='doctor')v.save=n.save;else if(myRole==='sheikh'){v.ask=n.ask;v.askRes=n.askRes}}
  if(isMod||myRole==='sheikh')v.sheikhLog=G.sheikhLog;
  v.rem=G.deadline?Math.max(0,G.deadline-Date.now()):null;v.need=req().map(p=>p.id);
+ if(G.phase==='night'&&!isMod&&G.night.step!==myRole)v.rem=null;
+ if((isMod||myRole==='mafia')&&G.mchat)v.mchat=G.mchat;
  if(G.phase==='vote')v.votes=G.votes;
  if(G.phase==='day')v.dayDone=G.dayDone;
  if(G.phase==='result'){v.voteRes=G.voteRes;v.resDone=G.resDone}
@@ -501,6 +524,7 @@ const SFX={
  sheikhGood:t=>{tone(880,t,.9,{g:.12});tone(1320,t+.08,.9,{g:.07})},
  turn:t=>{tone(988,t,.5,{type:'triangle',g:.15});tone(1319,t+.15,.7,{type:'triangle',g:.13})},
  winTown:t=>{[523,659,784].forEach((f,i)=>tone(f,t+i*.14,.3,{type:'square',g:.06,lp:3000}));tone(1047,t+.45,1.3,{type:'square',g:.07,lp:3000});[523,659,784].forEach(f=>tone(f,t+.45,1.5,{type:'triangle',g:.08}))},
+ chat:t=>{tone(880,t,.09,{type:'triangle',g:.12});tone(1320,t+.08,.12,{type:'triangle',g:.1})},
  tick:t=>tone(1500,t,.06,{type:'square',g:.12,lp:4000}),
  buzzer:t=>{tone(180,t,.6,{type:'sawtooth',g:.25,lp:900});tone(185,t,.6,{type:'square',g:.12,lp:900})},
  winMafia:t=>{tone(65.4,t,2.6,{type:'sawtooth',g:.26,lp:400});[261.6,311.1,370].forEach((f,i)=>tone(f,t+i*.25,2.2-i*.2,{type:'sawtooth',g:.07,lp:900}));noise(t,1.5,{g:.08,lp:200})},
@@ -524,13 +548,14 @@ function sounds(a,b){
   return;
  }
  if(b.phase==='night'){
-  if(b.mode==='mod'&&a.step!==b.step&&b.me&&b.me.alive&&STEP_ROLE[b.step]===b.me.role){sfx('turn');buzz()}
+  if(a.step!==b.step&&b.me&&b.me.alive&&STEP_ROLE[b.step]===b.me.role){sfx('turn');buzz()}
   if(b.ask&&!a.ask&&b.askRes!==undefined&&b.me&&b.me.role==='sheikh')sfx(b.askRes?'sheikhBad':'sheikhGood');
   if(b.isMod){const sig=x=>JSON.stringify([x.mv,x.save,x.ask]);if(sig(a)!==sig(b))sfx('pop')}
  }
  if(b.phase==='vote'){const n=x=>Object.keys(x.votes||{}).length;if(n(b)>n(a))sfx('pop')}
  if(b.phase==='confirm'){const n=x=>Object.keys(x.cv||{}).length;if(n(b)>n(a))sfx('pop')}
  if(b.phase==='lobby'&&b.players.length>a.players.length)sfx('join');
+ {const n=x=>(x.mchat||[]).length;if(n(b)>n(a)){const last=b.mchat[b.mchat.length-1];if(!(b.me&&last.id===b.me.id))sfx('chat')}}
 }
 
 /* ============ RENDER ============ */
@@ -548,8 +573,12 @@ function render(){
  if(v.phase!==lastPhase){if(lastPhase!==null)buzz();if(v.phase==='roles')showRole=false;lastPhase=v.phase;window.scrollTo(0,0)}
  let h=topBar(v);
  h+=({lobby,roles:rolesView,night:nightView,day:dayView,vote:voteView,defense:defenseView,confirm:confirmView,result:resultView,over:overView})[v.phase](v);
+ if(v.phase!=='night'&&v.phase!=='lobby'&&v.phase!=='roles'&&v.phase!=='over'&&((v.me&&v.me.role==='mafia')||v.isMod))h+=mafiaChat(v,false);
  if(v.phase!=='lobby'&&v.log&&v.log.length)h+=`<details class="card" ${logOpen?'open':''} ontoggle="logOpen=this.open"><summary>📜 وش صار باللعبة</summary>${v.log.map(x=>`<div class="mut" style="margin-top:6px">${x}</div>`).join('')}</details>`;
+ const ci=document.getElementById('mci'),cv=ci?ci.value:'',cf=ci&&document.activeElement===ci;
  app.innerHTML=h;LASTS=-1;tickTimer();
+ const ci2=document.getElementById('mci');if(ci2){ci2.value=cv;if(cf){ci2.focus();try{ci2.setSelectionRange(cv.length,cv.length)}catch(e){}}}
+ const cb=document.getElementById('chatbox');if(cb)cb.scrollTop=cb.scrollHeight;
 }
 function topBar(v){
  const ph={lobby:'الانتظار',roles:'الأدوار',night:`🌙 الليلة ${v.round}`,day:`☀️ النهار ${v.round}`,vote:'🗳 التصويت',defense:'🎤 التبرير',confirm:'⚖️ تأكيد التصويت',result:'🗳 النتيجة',over:'🏁 انتهت'}[v.phase];
@@ -600,7 +629,7 @@ function lobby(v){
  <label class="chk"><input type="checkbox" ${v.set.reveal?'checked':''} onchange="H.set('reveal',this.checked)">ينكشف دور اللي يموت أو يطلع</label>
  <label class="chk"><input type="checkbox" ${v.set.docSelf?'checked':''} onchange="H.set('docSelf',this.checked)">الدكتور يقدر ينقذ نفسه</label>`
  :`<p class="mut">${v.set.reveal?'✅':'❌'} ينكشف دور اللي يموت<br>${v.set.docSelf?'✅':'❌'} الدكتور يقدر ينقذ نفسه</p>`}</div>`;
- const TL={night:'🌙 الليل',day:'🗣 النقاش',vote:'🗳 التصويت',def:'🎤 التبرير'};
+ const TL={night:'🌙 كل دور بالليل',day:'🗣 النقاش',vote:'🗳 التصويت',def:'🎤 التبرير'};
  h+=`<div class="card"><b>⏱ الأوقات</b>${Object.keys(TL).map(k=>`<div class="row"><span>${TL[k]}${v.mode==='mod'&&k==='night'?' <span class="mut">(ما يشتغل مع المعلّق)</span>':''}</span>${host?`<span class="stp"><button onclick="H.tm('${k}',-1)">−</button><b style="min-width:86px;text-align:center">${fmtT(v.set.t[k])}</b><button onclick="H.tm('${k}',1)">+</button></span>`:`<b>${fmtT(v.set.t[k])}</b>`}</div>`).join('')}<p class="mut">${v.mode==='mod'?'التصويت ينتهي لحاله لما يخلص وقته. النقاش والتبرير يطلع لهم عدّاد، والمعلّق هو اللي ينقلكم.':'لما يخلص الوقت تنتقل اللعبة للخطوة اللي بعدها، حتى لو فيه أحد ما خلّص. وإذا خلّص الكل قبل الوقت، تنتقل على طول.'}</p></div>`;
  h+=host?`${err?`<p class="center" style="color:var(--red)">${err}</p>`:''}<button class="btn" ${err?'disabled':''} onclick="H.start()">🎭 وزّع الأدوار وابدأ</button>`:`<div class="card center">⏳ انتظر المضيف يبدأ اللعبة</div>`;
  return h;
@@ -624,13 +653,24 @@ function rolesView(v){
  return h;
 }
 const STEP_ROLE={mafia:'mafia',doctor:'doctor',sheikh:'sheikh'};
+const AWAKE={sleep:'الكل نايم... 🌙',mafia:'🔪 المافيا صاحين الحين',doctor:'💉 الدكتور صاحي الحين',sheikh:'👴 الشايب صاحي الحين'};
 function nightView(v){
  if(v.isMod)return modNight(v);
  const me=v.me;
- if(!me.alive)return`<div class="card center"><div class="big">💀</div><h3>أنت ميت</h3><p class="mut">تفرّج بس، ولا تفضح أحد 🤐</p></div>`+(v.mode==='auto'?progress(v):'');
- if(v.mode==='mod'&&STEP_ROLE[v.step]!==me.role&&!(me.role==='sheikh'&&v.ask&&v.step==='sheikh'))return`<div class="card center"><div class="big">😴</div><h3>غمّض عيونك</h3><p class="mut">المعلّق بيقول متى تصحى</p></div>`;
- return actionCard(v)+(v.mode==='auto'?progress(v):'');
+ if(!me.alive)return`<div class="card center"><div class="big">💀</div><h3>أنت ميت</h3><p class="mut">تفرّج بس، ولا تفضح أحد 🤐</p>${v.mode==='auto'?`<p>${AWAKE[v.step]||''}</p>`:''}</div>`+(me.role==='mafia'?mafiaChat(v,true):'');
+ if(STEP_ROLE[v.step]!==me.role)return`<div class="card center"><div class="big">😴</div><h3>غمّض عيونك</h3><p class="mut">${v.mode==='auto'?(AWAKE[v.step]||''):'المعلّق بيقول متى تصحى'}</p><p class="mut">${v.mode==='auto'?'بيجيك صوت لما يجي دورك':''}</p></div>`+(v.isHost&&v.mode==='auto'&&v.step!=='sleep'?`<button class="btn sm sec" onclick="sure(this,()=>H.skipStep())">⏭ تخطّى هذا الدور</button>`:'')+(me.role==='mafia'?mafiaChat(v,false):'');
+ return timerHTML()+actionCard(v)+(me.role==='mafia'?mafiaChat(v,true):'')+(v.isHost&&v.mode==='auto'?`<button class="btn sm sec" onclick="sure(this,()=>H.skipStep())">⏭ تخطّى هذا الدور</button>`:'');
 }
+let chatOpen=false,chatSeen=0;
+function mafiaChat(v,open){
+ const msgs=v.mchat||[];const canSend=v.me&&v.me.alive&&v.me.role==='mafia';
+ if(open)chatSeen=msgs.length;const unread=msgs.length-chatSeen;
+ const body=`<div class="chat" id="chatbox">${msgs.length?msgs.map(m=>`<div class="msg ${v.me&&m.id===v.me.id?'mine':''}"><b>${esc(m.name)}</b> ${esc(m.text)}</div>`).join(''):'<p class="mut center">ما فيه رسايل. اتفقوا على الضحية هنا 🤫</p>'}</div>
+ ${canSend?`<div class="qk">${['👍 موافق','🎯 خلونا عليه','🤔 لا، غيره','😈 الليلة دوره'].map(q=>`<button class="tag" onclick="sendChat('${q}')">${q}</button>`).join('')}</div><form class="chatin" onsubmit="event.preventDefault();sendChat()"><input type="text" id="mci" maxlength="140" placeholder="اكتب لجماعتك..." autocomplete="off"><button class="btn sm">إرسال</button></form>`:''}`;
+ if(open)return`<div class="card" style="border-color:#5a141d"><b>💬 شات المافيا</b> <span class="mut">(ما يشوفه غيركم${v.mode==='mod'?' والمعلّق':''})</span>${body}</div>`;
+ return`<details class="card" style="border-color:#5a141d" ${chatOpen?'open':''} ontoggle="chatOpen=this.open;if(chatOpen){chatSeen=${msgs.length};}"><summary>💬 شات المافيا ${unread>0&&!chatOpen?`<span class="tag" style="background:var(--red);color:#fff">${unread} جديد</span>`:''}</summary>${chatOpen?(chatSeen=msgs.length,body):body}</details>`;
+}
+function sendChat(t){const i=document.getElementById('mci');const text=(t||(i&&i.value)||'').trim();if(!text)return;if(!t&&i)i.value='';act({t:'mchat',text})}
 function progress(v){
  return timerHTML()+`<div class="card"><div class="mut">خلّصوا ${v.doneN} من ${v.aliveN}</div><div class="bar"><i style="width:${v.aliveN?100*v.doneN/v.aliveN:0}%"></i></div>${v.isHost?`<button class="btn sm sec" onclick="sure(this,()=>H.dawn())">⏭ أنهِ الليل الحين</button>`:''}</div>`;
 }
@@ -663,7 +703,7 @@ function modNight(v){
  let h=`<div class="card"><div class="steps">${S.map(([k,l])=>`<span class="${v.step===k?'on':''}" onclick="H.step('${k}')">${l}</span>`).join('')}</div><div class="script">${script}</div>${status?`<p>${status}</p>`:''}`;
  h+=nxt?`<button class="btn gold" onclick="H.step('${nxt[0]}')">${nxt[1]}</button>`:'';
  h+=`<button class="btn ${nxt?'sec':''}" onclick="H.dawn()">☀️ ${v.step==='sheikh'?'':'خلّص الليل و'}أعلن الصباح</button></div>`;
- return h+`<div class="card"><b>الكل</b>${modTable(v)}</div>`;
+ return h+mafiaChat(v,v.step==='mafia')+`<div class="card"><b>الكل</b>${modTable(v)}</div>`;
 }
 function newsCard(v){return v.news.map(n=>{const p=n.id&&v.players.find(x=>x.id===n.id);return`<div class="card"><div class="mut center">${n.h}</div>${p&&p.role?`<div class="victim">${art(p.role,p.look)}</div>`:p?'<div class="big">💀</div>':''}<div class="news">${n.m}</div></div>`}).join('')}
 function aliveBox(v){
